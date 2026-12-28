@@ -50,9 +50,22 @@ if (eventName === 'push' && refType === 'branch' && refName === 'main') {
     : `Manual release artifact run for existing ${tag}.`;
 }
 
-if (shouldRelease && createTag && remoteTagExists(tag)) {
-  console.error(`Release tag ${tag} already exists.`);
-  process.exit(1);
+if (shouldRelease && createTag) {
+  const existingTagSha = remoteTagSha(tag);
+
+  if (existingTagSha) {
+    const currentSha = process.env.GITHUB_SHA || getCurrentSha();
+
+    if (existingTagSha !== currentSha) {
+      console.error(
+        `Release tag ${tag} already points to ${existingTagSha}, not ${currentSha}.`,
+      );
+      process.exit(1);
+    }
+
+    createTag = false;
+    reason += ` Tag ${tag} already points to the current commit and will be reused.`;
+  }
 }
 
 writeOutput('create_tag', String(createTag));
@@ -91,21 +104,43 @@ function readGithubEvent() {
 }
 
 function remoteTagExists(tagName) {
+  return remoteTagSha(tagName) != null;
+}
+
+function remoteTagSha(tagName) {
   const tagLookup = spawnSync(
     'git',
-    ['ls-remote', '--exit-code', '--tags', 'origin', `refs/tags/${tagName}`],
-    { stdio: 'ignore' },
+    [
+      'ls-remote',
+      '--exit-code',
+      '--tags',
+      'origin',
+      `refs/tags/${tagName}`,
+      `refs/tags/${tagName}^{}`,
+    ],
+    { encoding: 'utf8' },
   );
 
-  if (tagLookup.status === 0) {
-    return true;
-  }
-
   if (tagLookup.status === 2) {
-    return false;
+    return null;
   }
 
-  throw new Error(`Could not check whether release tag ${tagName} exists.`);
+  if (tagLookup.status !== 0) {
+    throw new Error(`Could not check whether release tag ${tagName} exists.`);
+  }
+
+  const refs = new Map(
+    tagLookup.stdout.trim().split('\n').map((line) => {
+      const [sha, ref] = line.trim().split(/\s+/);
+      return [ref, sha];
+    }),
+  );
+
+  return refs.get(`refs/tags/${tagName}^{}`) ?? refs.get(`refs/tags/${tagName}`) ?? null;
+}
+
+function getCurrentSha() {
+  return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 }
 
 function writeOutput(name, value) {

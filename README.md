@@ -176,4 +176,6 @@ pnpm zip
 - `pnpm build`：构建 Chrome MV3 版本到 `.output/chrome-mv3`。
 - `pnpm zip`：生成可发布压缩包。
 
+发布流程：推送到 `main` 且版本号递增时，GitHub Actions 会构建安装包并发布 Release；推送匹配版本号的标签也会触发发布。如果该版本标签已经指向同一提交，会复用标签；若指向其他提交，则停止发布，避免覆盖错误版本。修改发布流程后不需要提高插件版本号。
+
 手动验证步骤见 [docs/mvp-manual-qa.md](docs/mvp-manual-qa.md)。
