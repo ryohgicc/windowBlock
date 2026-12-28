@@ -72,7 +72,7 @@ function TabSwitcher() {
       })
       .catch(() => {
         if (!isMounted) return;
-        setError('Could not load tabs.');
+        setError('无法加载标签页。');
       })
       .finally(() => {
         if (!isMounted) return;
@@ -175,8 +175,8 @@ function TabSwitcher() {
           </div>
           <input
             ref={inputRef}
-            aria-label="Search tabs"
-            placeholder="Search tabs"
+            aria-label="搜索标签页"
+            placeholder="搜索标签页"
             value={query}
             onChange={(event) => {
               setInputMode('keyboard');
@@ -188,10 +188,10 @@ function TabSwitcher() {
         </div>
 
         <section className="results-panel" aria-live="polite">
-          {isLoading && <EmptyState label="Loading tabs..." />}
+          {isLoading && <EmptyState label="正在加载标签页…" />}
           {!isLoading && error && <EmptyState label={error} tone="error" />}
           {!isLoading && !error && results.length === 0 && (
-            <EmptyState label={query ? 'No matching tabs' : 'No tabs found'} />
+            <EmptyState label={query ? '没有匹配的标签页' : '没有找到标签页'} />
           )}
           {!isLoading &&
             !error &&
@@ -201,7 +201,7 @@ function TabSwitcher() {
                 item={item}
                 isSelected={index === selectedIndex}
                 windowLabel={
-                  windowLabels.get(item.windowId) ?? `Window ${item.windowId}`
+                  windowLabels.get(item.windowId) ?? `窗口 ${item.windowId}`
                 }
                 onActivate={() => {
                   void activateSelectedItem(item);
@@ -273,7 +273,7 @@ function ResultItem({
           {item.active && (
             <>
               <span aria-hidden="true">/</span>
-              <span>Current</span>
+              <span>当前窗口</span>
             </>
           )}
         </span>
@@ -405,7 +405,7 @@ function getErrorMessage(error: unknown): string {
     return error.message;
   }
 
-  return 'Could not load tabs.';
+  return '无法加载标签页。';
 }
 
 export default TabSwitcher;

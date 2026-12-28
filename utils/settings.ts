@@ -2,6 +2,8 @@ export type GroupingMode = 'hostname' | 'rootDomain';
 export type GroupingScope = 'currentWindow' | 'allWindows';
 export type RuleAction = 'ignore' | 'merge' | 'name';
 export type RuleMatchMode = 'exact' | 'rootDomain' | 'suffix';
+export type FreezeMode = 'discard' | 'placeholder';
+export type FreezingScope = 'currentWindow' | 'allWindows';
 
 export interface DomainRule {
   action: RuleAction;
@@ -12,34 +14,100 @@ export interface DomainRule {
   value: string;
 }
 
+export interface TabFreezingSettings {
+  enabled: boolean;
+  freezeMode: FreezeMode;
+  idleMinutes: number;
+  keepAudibleTabs: boolean;
+  keepDirtyForms: boolean;
+  keepPinnedTabs: boolean;
+  scope: FreezingScope;
+  whitelist: string;
+}
+
 export interface TabCatSettings {
   autoGroupNewTabs: boolean;
   arrangeTabsAfterGrouping: boolean;
   collapseNewGroups: boolean;
   domainRules: DomainRule[];
+  groupUngroupedTabs: boolean;
   groupingMode: GroupingMode;
   ignoredDomains: string[];
   includePinnedTabs: boolean;
   minGroupSize: number;
   scope: GroupingScope;
+  freezing: TabFreezingSettings;
+  onboardingCompleted: boolean;
 }
+
+export const DEFAULT_FREEZING_SETTINGS: TabFreezingSettings = {
+  enabled: true,
+  freezeMode: 'discard',
+  idleMinutes: 30,
+  keepAudibleTabs: true,
+  keepDirtyForms: true,
+  keepPinnedTabs: true,
+  scope: 'allWindows',
+  whitelist: '',
+};
 
 export const DEFAULT_SETTINGS: TabCatSettings = {
   autoGroupNewTabs: true,
   arrangeTabsAfterGrouping: true,
   collapseNewGroups: false,
   domainRules: [],
+  groupUngroupedTabs: true,
   groupingMode: 'rootDomain',
   ignoredDomains: [],
   includePinnedTabs: false,
   minGroupSize: 2,
   scope: 'currentWindow',
+  freezing: DEFAULT_FREEZING_SETTINGS,
+  onboardingCompleted: false,
 };
 
 const SETTINGS_KEY = 'tabcat:settings';
+const LEGACY_FREEZER_KEYS = [
+  'enabled',
+  'idleMinutes',
+  'keepPinnedTabs',
+  'keepAudibleTabs',
+  'keepDirtyForms',
+  'freezeMode',
+  'scope',
+  'whitelist',
+] as const;
 
 export async function getSettings(): Promise<TabCatSettings> {
-  const stored = await browser.storage.sync.get(SETTINGS_KEY);
+  const stored = await browser.storage.sync.get([
+    SETTINGS_KEY,
+    ...LEGACY_FREEZER_KEYS,
+  ]);
+
+  if (hasLegacyFreezerSettings(stored)) {
+    const existingSettings =
+      stored[SETTINGS_KEY] && typeof stored[SETTINGS_KEY] === 'object'
+        ? (stored[SETTINGS_KEY] as Partial<TabCatSettings>)
+        : {};
+    const migratedSettings = normalizeSettings({
+      ...existingSettings,
+      freezing: {
+        ...existingSettings.freezing,
+        enabled: stored.enabled,
+        freezeMode: stored.freezeMode,
+        idleMinutes: stored.idleMinutes,
+        keepAudibleTabs: stored.keepAudibleTabs,
+        keepDirtyForms: stored.keepDirtyForms,
+        keepPinnedTabs: stored.keepPinnedTabs,
+        scope: stored.scope,
+        whitelist: stored.whitelist,
+      },
+    });
+
+    await browser.storage.sync.set({ [SETTINGS_KEY]: migratedSettings });
+    await browser.storage.sync.remove([...LEGACY_FREEZER_KEYS]);
+    return migratedSettings;
+  }
 
   return normalizeSettings(stored[SETTINGS_KEY]);
 }
@@ -98,6 +166,7 @@ export function normalizeSettings(value: unknown): TabCatSettings {
           .map(normalizeDomainRule)
           .filter((rule): rule is DomainRule => Boolean(rule))
       : DEFAULT_SETTINGS.domainRules,
+    groupUngroupedTabs: settings.groupUngroupedTabs !== false,
     groupingMode:
       settings.groupingMode === 'hostname' ? 'hostname' : 'rootDomain',
     ignoredDomains: Array.isArray(settings.ignoredDomains)
@@ -109,6 +178,39 @@ export function normalizeSettings(value: unknown): TabCatSettings {
       Number.isFinite(minGroupSize) ? minGroupSize : DEFAULT_SETTINGS.minGroupSize,
     ),
     scope: settings.scope === 'allWindows' ? 'allWindows' : 'currentWindow',
+    freezing: normalizeTabFreezingSettings(settings.freezing),
+    onboardingCompleted: settings.onboardingCompleted === true,
+  };
+}
+
+export function normalizeTabFreezingSettings(
+  value: unknown,
+): TabFreezingSettings {
+  if (!value || typeof value !== 'object') {
+    return DEFAULT_FREEZING_SETTINGS;
+  }
+
+  const settings = value as Partial<TabFreezingSettings>;
+  const idleMinutes = Number(settings.idleMinutes);
+
+  return {
+    enabled: settings.enabled !== false,
+    freezeMode:
+      settings.freezeMode === 'placeholder' ? 'placeholder' : 'discard',
+    idleMinutes: Math.min(
+      1440,
+      Math.max(
+        1,
+        Number.isFinite(idleMinutes)
+          ? Math.round(idleMinutes)
+          : DEFAULT_FREEZING_SETTINGS.idleMinutes,
+      ),
+    ),
+    keepAudibleTabs: settings.keepAudibleTabs !== false,
+    keepDirtyForms: settings.keepDirtyForms !== false,
+    keepPinnedTabs: settings.keepPinnedTabs !== false,
+    scope: settings.scope === 'currentWindow' ? 'currentWindow' : 'allWindows',
+    whitelist: normalizeWhitelistText(settings.whitelist),
   };
 }
 
@@ -183,4 +285,16 @@ function normalizeRuleMatchMode(matchMode: unknown): RuleMatchMode | null {
 
 function createRuleId(): string {
   return `rule-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function hasLegacyFreezerSettings(value: Record<string, unknown>): boolean {
+  return LEGACY_FREEZER_KEYS.some((key) => value[key] !== undefined);
+}
+
+function normalizeWhitelistText(value: unknown): string {
+  return String(value || '')
+    .split(/\r?\n|,/)
+    .map((item) => item.trim())
+    .filter(Boolean)
+    .join('\n');
 }

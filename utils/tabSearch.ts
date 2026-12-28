@@ -161,7 +161,7 @@ export function getTabSearchWindowLabels(
   return new Map(
     windowIds.map((windowId, index) => [
       windowId,
-      windowId === sourceWindowId ? 'Current window' : `Window ${index + 1}`,
+      windowId === sourceWindowId ? '当前窗口' : `窗口 ${index + 1}`,
     ]),
   );
 }

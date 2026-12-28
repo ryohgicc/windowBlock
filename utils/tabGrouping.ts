@@ -11,6 +11,8 @@ import {
 const DEFAULT_MIN_GROUP_SIZE = 2;
 const LAST_GROUPING_OPERATION_KEY = 'tabcat:lastGroupingOperation';
 const NO_GROUP_ID = -1;
+const UNGROUPED_GROUP_KEY = '__tabcat_ungrouped__';
+const UNGROUPED_GROUP_TITLE = '未分组';
 type TabGroupColor =
   | 'blue'
   | 'cyan'
@@ -76,6 +78,7 @@ const GROUP_COLORS: TabGroupColor[] = [
 export interface TabLike {
   active?: boolean;
   groupId?: number;
+  groupTitle?: string;
   id?: number;
   index?: number;
   pinned?: boolean;
@@ -98,11 +101,14 @@ export interface GroupingOptions {
   arrangeTabsAfterGrouping?: boolean;
   collapseNewGroups?: boolean;
   domainRules?: DomainRule[];
+  groupUngroupedTabs?: boolean;
   groupingMode?: GroupingMode;
   ignoredDomains?: string[];
   includePinnedTabs?: boolean;
   minGroupSize?: number;
   scope?: GroupingScope;
+  saveUndo?: boolean;
+  urlOverrides?: Record<number, string>;
 }
 
 export interface PlannedTab {
@@ -244,6 +250,7 @@ export function buildGroupingPlan(
   const minGroupSize = Math.max(2, options.minGroupSize ?? DEFAULT_MIN_GROUP_SIZE);
   const skipped: SkippedTab[] = [];
   const candidates = new Map<string, CandidateGroup>();
+  const ungroupedTabs: PlannedTab[] = [];
 
   for (const tab of tabs) {
     const candidate = getEligibleTab(tab, options);
@@ -272,6 +279,11 @@ export function buildGroupingPlan(
     eligibleTabCount += groupTabs.length;
 
     if (groupTabs.length < minGroupSize) {
+      if (options.groupUngroupedTabs) {
+        ungroupedTabs.push(...groupTabs);
+        continue;
+      }
+
       for (const tab of groupTabs) {
         skipped.push({
           id: tab.id,
@@ -290,6 +302,16 @@ export function buildGroupingPlan(
       tabIds: groupTabs.map((tab) => tab.id),
       tabs: groupTabs,
       title: candidateGroup.title,
+    });
+  }
+
+  if (ungroupedTabs.length > 0) {
+    groups.push({
+      color: 'grey',
+      key: UNGROUPED_GROUP_KEY,
+      tabIds: ungroupedTabs.map((tab) => tab.id),
+      tabs: ungroupedTabs,
+      title: UNGROUPED_GROUP_TITLE,
     });
   }
 
@@ -322,6 +344,7 @@ function buildGroupingApplicationPlan(
 
   tabs.forEach((tab, originalIndex) => {
     if (isGroupedTab(tab)) {
+      const isUngroupedGroup = tab.groupTitle === UNGROUPED_GROUP_TITLE;
       skipped.push({
         id: tab.id,
         reason: 'already-grouped',
@@ -329,12 +352,17 @@ function buildGroupingApplicationPlan(
         url: tab.url,
       });
 
-      const candidate = getEligibleTab(tab, options, { allowGrouped: true });
+      const candidate = isUngroupedGroup
+        ? { ok: true as const, tab: toPlannedTab(tab), key: UNGROUPED_GROUP_KEY, title: UNGROUPED_GROUP_TITLE }
+        : getEligibleTab(tab, options, { allowGrouped: true });
 
       if (candidate.ok && tab.groupId != null && tab.groupId !== NO_GROUP_ID) {
         const operationKey = getOperationKey(candidate.key, tab.windowId);
         const state = existingGroups.get(operationKey) ?? {
-          color: colorForGroupingKey(candidate.key),
+          color:
+            candidate.key === UNGROUPED_GROUP_KEY
+              ? 'grey'
+              : colorForGroupingKey(candidate.key),
           groups: new Map<number, ExistingGroupBlock>(),
           key: candidate.key,
           title: candidate.title,
@@ -382,6 +410,35 @@ function buildGroupingApplicationPlan(
     candidates.set(operationKey, candidateGroup);
   });
 
+  if (options.groupUngroupedTabs) {
+    for (const [operationKey, candidateGroup] of candidates) {
+      if (
+        candidateGroup.key === UNGROUPED_GROUP_KEY ||
+        candidateGroup.tabs.length >= minGroupSize ||
+        existingGroups.has(operationKey)
+      ) {
+        continue;
+      }
+
+      const ungroupedOperationKey = getOperationKey(
+        UNGROUPED_GROUP_KEY,
+        candidateGroup.windowId,
+      );
+      const ungroupedGroup = candidates.get(ungroupedOperationKey) ?? {
+        key: UNGROUPED_GROUP_KEY,
+        tabs: [],
+        title: UNGROUPED_GROUP_TITLE,
+        ...(candidateGroup.windowId != null && {
+          windowId: candidateGroup.windowId,
+        }),
+      };
+
+      ungroupedGroup.tabs.push(...candidateGroup.tabs);
+      candidates.set(ungroupedOperationKey, ungroupedGroup);
+      candidates.delete(operationKey);
+    }
+  }
+
   const operations: ApplyGroupingOperation[] = [];
   const operationKeys = [...new Set([...candidates.keys(), ...existingGroups.keys()])]
     .sort((a, b) => a.localeCompare(b));
@@ -419,7 +476,11 @@ function buildGroupingApplicationPlan(
       continue;
     }
 
-    if (candidateTabs.length < minGroupSize) {
+    if (
+      candidateTabs.length < minGroupSize &&
+      candidateGroup?.key !== UNGROUPED_GROUP_KEY
+    ) {
+
       for (const tab of candidateTabs) {
         skipped.push({
           id: tab.id,
@@ -435,7 +496,8 @@ function buildGroupingApplicationPlan(
     const key = candidateGroup?.key ?? getOperationDomainKey(operationKey);
 
     operations.push({
-      color: colorForGroupingKey(key),
+      color:
+        key === UNGROUPED_GROUP_KEY ? 'grey' : colorForGroupingKey(key),
       existingGroupIds: [],
       key,
       mergeTabIds: [],
@@ -481,7 +543,17 @@ export async function groupCurrentWindowTabs(
   const tabs = await browser.tabs.query(
     resolvedOptions.scope === 'allWindows' ? {} : { currentWindow: true },
   );
-  const plan = buildGroupingApplicationPlan(tabs, resolvedOptions);
+  const groupTitles = await getTabGroupTitles();
+  const tabsForGrouping = tabs.map((tab) => ({
+    ...tab,
+    ...(tab.groupId != null && tab.groupId !== NO_GROUP_ID
+      ? { groupTitle: groupTitles.get(tab.groupId) }
+      : {}),
+    ...(tab.id != null && resolvedOptions.urlOverrides?.[tab.id]
+      ? { url: resolvedOptions.urlOverrides[tab.id] }
+      : {}),
+  }));
+  const plan = buildGroupingApplicationPlan(tabsForGrouping, resolvedOptions);
   const appliedGroups: AppliedGroup[] = [];
   let appliedOperationCount = 0;
 
@@ -532,7 +604,9 @@ export async function groupCurrentWindowTabs(
       )
     : null;
 
-  await saveLastGroupingOperation(appliedGroups);
+  if (resolvedOptions.saveUndo !== false) {
+    await saveLastGroupingOperation(appliedGroups);
+  }
 
   return { appliedGroups, arrangement, plan };
 }
@@ -1055,6 +1129,7 @@ function getGroupingOptionsFromSettings(
     arrangeTabsAfterGrouping: settings.arrangeTabsAfterGrouping,
     collapseNewGroups: settings.collapseNewGroups,
     domainRules: settings.domainRules,
+    groupUngroupedTabs: settings.groupUngroupedTabs,
     groupingMode: settings.groupingMode,
     ignoredDomains: settings.ignoredDomains,
     includePinnedTabs: settings.includePinnedTabs,
@@ -1071,8 +1146,30 @@ function getOperationDomainKey(operationKey: string): string {
   return operationKey.split('\u0000')[1] ?? operationKey;
 }
 
+async function getTabGroupTitles(): Promise<Map<number, string>> {
+  if (typeof browser.tabGroups?.query !== 'function') {
+    return new Map();
+  }
+
+  const groups = await browser.tabGroups.query({});
+  return new Map(
+    groups
+      .filter((group) => typeof group.id === 'number' && typeof group.title === 'string')
+      .map((group) => [group.id, group.title as string]),
+  );
+}
+
 function isGroupedTab(tab: TabLike): boolean {
   return tab.groupId != null && tab.groupId !== NO_GROUP_ID;
+}
+
+function toPlannedTab(tab: TabLike): PlannedTab {
+  return {
+    id: tab.id as number,
+    title: tab.title,
+    url: tab.url as string,
+    ...(tab.windowId != null && { windowId: tab.windowId }),
+  };
 }
 
 function getTabOrder(tab: TabLike & { originalIndex: number }): number {

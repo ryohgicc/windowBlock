@@ -110,6 +110,29 @@ describe('hostname grouping plan', () => {
     ]);
   });
 
+  it('puts singleton hostnames into one ungrouped group when enabled', () => {
+    const plan = buildHostnameGroupingPlan(
+      [
+        tab(1, 'https://github.com/a'),
+        tab(2, 'https://example.com/a'),
+        tab(3, 'https://docs.google.com/a'),
+      ],
+      { groupUngroupedTabs: true },
+    );
+
+    expect(plan.groups).toHaveLength(1);
+    expect(plan.groups[0]).toMatchObject({
+      key: '__tabcat_ungrouped__',
+      title: '未分组',
+    });
+    expect(plan.groups[0].tabIds).toEqual(expect.arrayContaining([1, 2, 3]));
+    expect(plan.summary).toMatchObject({
+      eligibleTabCount: 3,
+      groupedTabCount: 3,
+      skippedTabCount: 0,
+    });
+  });
+
   it('skips pinned, grouped, internal, and missing-id tabs', () => {
     const plan = buildHostnameGroupingPlan([
       tab(1, 'https://github.com/a'),
@@ -264,6 +287,71 @@ describe('hostname grouping plan', () => {
 });
 
 describe('manual grouping application', () => {
+  it('creates one ungrouped group per window for singleton hostnames', async () => {
+    const browserStub = stubBrowserForManualGrouping({
+      initialTabs: [
+        tab(1, 'https://github.com/a', { windowId: 1 }),
+        tab(2, 'https://example.com/a', { windowId: 1 }),
+        tab(3, 'https://github.com/b', { windowId: 2 }),
+        tab(4, 'https://example.com/b', { windowId: 2 }),
+      ],
+    });
+
+    await expect(
+      groupCurrentWindowTabs({ scope: 'allWindows', arrangeTabsAfterGrouping: false }),
+    ).resolves.toMatchObject({
+      appliedGroups: [
+        { key: '__tabcat_ungrouped__', tabIds: [1, 2], title: '未分组' },
+        { key: '__tabcat_ungrouped__', tabIds: [3, 4], title: '未分组' },
+      ],
+      plan: { summary: { groupCount: 2, groupedTabCount: 4 } },
+    });
+    expect(browserStub.groupTabs).toHaveBeenNthCalledWith(1, { tabIds: [1, 2] });
+    expect(browserStub.groupTabs).toHaveBeenNthCalledWith(2, { tabIds: [3, 4] });
+  });
+
+  it('still creates an ungrouped group for one remaining page', async () => {
+    const browserStub = stubBrowserForManualGrouping({
+      initialTabs: [tab(1, 'https://github.com/a')],
+    });
+
+    await expect(groupCurrentWindowTabs()).resolves.toMatchObject({
+      appliedGroups: [
+        { key: '__tabcat_ungrouped__', tabIds: [1], title: '未分组' },
+      ],
+    });
+    expect(browserStub.groupTabs).toHaveBeenCalledWith({ tabIds: [1] });
+  });
+
+  it('reuses an existing ungrouped group', async () => {
+    const browserStub = stubBrowserForManualGrouping({
+      groupTitles: [tabGroup(10, { title: '未分组', windowId: 1 })],
+      initialTabs: [
+        tab(1, 'https://github.com/a', { groupId: 10 }),
+        tab(2, 'https://example.com/a'),
+      ],
+      refreshedTabs: [
+        tab(1, 'https://github.com/a', { groupId: 10 }),
+        tab(2, 'https://example.com/a', { groupId: 10 }),
+      ],
+    });
+
+    await expect(groupCurrentWindowTabs()).resolves.toMatchObject({
+      appliedGroups: [
+        {
+          key: '__tabcat_ungrouped__',
+          tabGroupId: 10,
+          tabIds: [2],
+          title: '未分组',
+        },
+      ],
+    });
+    expect(browserStub.groupTabs).toHaveBeenCalledWith({
+      groupId: 10,
+      tabIds: [2],
+    });
+  });
+
   it('adds a matching singleton tab to an existing group instead of creating a duplicate group', async () => {
     const browserStub = stubBrowserForManualGrouping({
       initialTabs: [
@@ -278,27 +366,34 @@ describe('manual grouping application', () => {
       ],
     });
 
-    await expect(groupCurrentWindowTabs()).resolves.toMatchObject({
-      appliedGroups: [
-        {
+    const result = await groupCurrentWindowTabs();
+
+    expect(result.appliedGroups).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          key: '__tabcat_ungrouped__',
+          tabGroupId: 99,
+          tabIds: [3],
+          title: '未分组',
+        }),
+        expect.objectContaining({
           key: 'github.com',
           tabGroupId: 10,
           tabIds: [2],
           title: 'github.com',
-        },
-      ],
-      plan: {
-        summary: {
-          eligibleTabCount: 2,
-          groupCount: 1,
-          groupedTabCount: 1,
-        },
-      },
+        }),
+      ]),
+    );
+    expect(result.plan.summary).toMatchObject({
+      eligibleTabCount: 2,
+      groupCount: 2,
+      groupedTabCount: 2,
     });
     expect(browserStub.groupTabs).toHaveBeenCalledWith({
       groupId: 10,
       tabIds: [2],
     });
+    expect(browserStub.groupTabs).toHaveBeenCalledWith({ tabIds: [3] });
     expect(browserStub.updateGroup).toHaveBeenCalledWith(10, {
       collapsed: false,
       color: 'orange',
@@ -323,12 +418,19 @@ describe('manual grouping application', () => {
     });
 
     await expect(groupCurrentWindowTabs()).resolves.toMatchObject({
-      appliedGroups: [],
+      appliedGroups: [
+        {
+          key: '__tabcat_ungrouped__',
+          tabGroupId: 99,
+          tabIds: [2],
+          title: '未分组',
+        },
+      ],
       plan: {
         summary: {
           eligibleTabCount: 1,
-          groupCount: 1,
-          groupedTabCount: 0,
+          groupCount: 2,
+          groupedTabCount: 1,
         },
       },
     });
@@ -341,7 +443,7 @@ describe('manual grouping application', () => {
       color: 'green',
       title: 'aliyun.com',
     });
-    expect(browserStub.clearSession).toHaveBeenCalledOnce();
+    expect(browserStub.saveSession).toHaveBeenCalledOnce();
   });
 });
 
@@ -1025,8 +1127,10 @@ function tabGroup(
 
 function stubBrowserForManualGrouping({
   initialTabs,
+  groupTitles,
   refreshedTabs = initialTabs,
 }: {
+  groupTitles?: ReturnType<typeof tabGroup>[];
   initialTabs: TabLike[];
   refreshedTabs?: TabLike[];
 }) {
@@ -1043,6 +1147,7 @@ function stubBrowserForManualGrouping({
   const updateGroup = vi.fn(async (groupId: number) => tabGroup(groupId));
   const saveSession = vi.fn(async () => undefined);
   const clearSession = vi.fn(async () => undefined);
+  const queryGroups = vi.fn(async () => groupTitles ?? []);
 
   vi.stubGlobal('browser', {
     storage: {
@@ -1055,6 +1160,7 @@ function stubBrowserForManualGrouping({
       },
     },
     tabGroups: {
+      ...(groupTitles ? { query: queryGroups } : {}),
       move: moveGroup,
       update: updateGroup,
     },
@@ -1068,6 +1174,7 @@ function stubBrowserForManualGrouping({
     clearSession,
     groupTabs,
     moveGroup,
+    queryGroups,
     queryTabs,
     saveSession,
     updateGroup,

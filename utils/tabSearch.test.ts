@@ -180,9 +180,9 @@ describe('tab search filtering', () => {
     );
 
     expect([...labels.entries()]).toEqual([
-      [2, 'Current window'],
-      [1, 'Window 2'],
-      [3, 'Window 3'],
+      [2, '当前窗口'],
+      [1, '窗口 2'],
+      [3, '窗口 3'],
     ]);
   });
 });

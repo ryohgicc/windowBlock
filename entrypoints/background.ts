@@ -15,6 +15,10 @@ import {
 import {
   type TabSearchContext,
 } from '@/utils/tabSearch';
+import {
+  handleTabFreezingMessage,
+  initializeTabFreezing,
+} from '@/utils/tabFreezing';
 
 const OPEN_TAB_SWITCHER_COMMAND = 'open-tab-switcher';
 const TIDY_TABS_COMMAND = 'tidy-tabs';
@@ -39,6 +43,16 @@ interface TabSwitcherOverlayCloseMessage {
 let tabGroupingOperationQueue: Promise<void> = Promise.resolve();
 
 export default defineBackground(() => {
+  initializeTabFreezing();
+
+  browser.runtime.onInstalled.addListener((details) => {
+    if (details.reason !== 'install') return;
+
+    void browser.tabs.create({
+      url: browser.runtime.getURL('/options.html?onboarding=1'),
+    });
+  });
+
   browser.commands.onCommand.addListener((command) => {
     if (command === OPEN_TAB_SWITCHER_COMMAND) {
       void openTabSwitcher().catch((error) => {
@@ -54,14 +68,19 @@ export default defineBackground(() => {
     });
   });
 
-  browser.tabs.onUpdated.addListener((_tabId, changeInfo, tab) => {
-    if (changeInfo.status !== 'complete' || !tab.url) return;
+  browser.tabs.onCreated.addListener((tab) => {
+    if (tab.id != null && tab.url) queueAutoGroupTab(tab.id);
+  });
 
-    void queueTabGroupingOperation(() =>
-      autoGroupTabIntoExistingGroup(tab),
-    ).catch((error) => {
-      console.error('Failed to auto group tab.', error);
-    });
+  browser.tabs.onUpdated.addListener((tabId, changeInfo, tab) => {
+    if (
+      !tab.url ||
+      (changeInfo.url == null &&
+        changeInfo.status !== 'loading' &&
+        changeInfo.status !== 'complete')
+    ) return;
+
+    queueAutoGroupTab(tabId);
   });
 
   browser.runtime.onMessage.addListener((message) => {
@@ -73,9 +92,19 @@ export default defineBackground(() => {
       return handleTabGroupingAction(message);
     }
 
-    return undefined;
+    return handleTabFreezingMessage(message);
   });
 });
+
+function queueAutoGroupTab(tabId: number): void {
+  void queueTabGroupingOperation(async () => {
+    // Earlier events may have already grouped or navigated this tab.
+    const tab = await browser.tabs.get(tabId);
+    return autoGroupTabIntoExistingGroup(tab);
+  }).catch((error) => {
+    console.error('Failed to auto group tab.', error);
+  });
+}
 
 function queueTabGroupingOperation<T>(operation: () => Promise<T>): Promise<T> {
   const queuedOperation = tabGroupingOperationQueue.then(operation, operation);

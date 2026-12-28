@@ -20,11 +20,19 @@ export default defineConfig({
         },
       },
     },
-    permissions: ['tabs', 'tabGroups', 'storage', 'scripting', 'activeTab'],
+    permissions: [
+      'tabs',
+      'tabGroups',
+      'storage',
+      'scripting',
+      'activeTab',
+      'alarms',
+      'idle',
+    ],
     web_accessible_resources: [
       {
         matches: ['<all_urls>'],
-        resources: ['tab-switcher.html'],
+        resources: ['tab-switcher.html', 'frozen.html', 'frozen.css', 'frozen.js'],
         use_dynamic_url: true,
       },
     ],
