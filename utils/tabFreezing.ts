@@ -618,7 +618,12 @@ async function groupExistingFrozenTabs(
 async function getFrozenUrlOverrides(
   scope: TabFreezingSettings['scope'],
 ): Promise<Record<number, string>> {
-  const tabs = await getTabsForScope(scope);
+  return getFrozenUrlOverridesForTabs(await getTabsForScope(scope));
+}
+
+export async function getFrozenUrlOverridesForTabs(
+  tabs: Array<Pick<FreezableTab, 'id' | 'url'>>,
+): Promise<Record<number, string>> {
   const tabIds = tabs
     .map((tab) => tab.id)
     .filter((tabId): tabId is number => typeof tabId === 'number');

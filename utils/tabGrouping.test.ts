@@ -793,6 +793,25 @@ describe('auto group plan', () => {
       tabId: 3,
     });
   });
+
+  it('matches a frozen placeholder group using its original URL', () => {
+    expect(
+      buildAutoGroupPlan(
+        tab(3, 'https://github.com/new'),
+        [
+          tab(1, 'chrome-extension://tabcat/frozen.html', { groupId: 10 }),
+        ],
+        {
+          urlOverrides: { 1: 'https://github.com/old' },
+        },
+      ),
+    ).toMatchObject({
+      action: 'group',
+      key: 'github.com',
+      tabGroupId: 10,
+      tabId: 3,
+    });
+  });
 });
 
 describe('tab group visibility actions', () => {

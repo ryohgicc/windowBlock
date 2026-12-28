@@ -16,6 +16,7 @@ import {
   type TabSearchContext,
 } from '@/utils/tabSearch';
 import {
+  getFrozenUrlOverridesForTabs,
   handleTabFreezingMessage,
   initializeTabFreezing,
 } from '@/utils/tabFreezing';
@@ -100,7 +101,12 @@ function queueAutoGroupTab(tabId: number): void {
   void queueTabGroupingOperation(async () => {
     // Earlier events may have already grouped or navigated this tab.
     const tab = await browser.tabs.get(tabId);
-    return autoGroupTabIntoExistingGroup(tab);
+    const tabsInWindow =
+      tab.windowId == null
+        ? []
+        : await browser.tabs.query({ windowId: tab.windowId });
+    const urlOverrides = await getFrozenUrlOverridesForTabs(tabsInWindow);
+    return autoGroupTabIntoExistingGroup(tab, { urlOverrides });
   }).catch((error) => {
     console.error('Failed to auto group tab.', error);
   });

@@ -23,6 +23,22 @@ describe('automatic grouping events', () => {
     await vi.waitFor(() => expect(tabs[1].groupId).toBe(10));
   });
 
+  it('joins a new tab to a group whose existing tab is a frozen placeholder', async () => {
+    const { created, tabs } = await startBackground({}, {
+      'frozenTab:1': {
+        tabId: 1,
+        title: 'Apple developer',
+        url: 'https://developer.apple.com/account',
+        windowId: 7,
+      },
+    });
+    tabs[0].url = 'chrome-extension://test/frozen.html?url=https%3A%2F%2Fdeveloper.apple.com%2Faccount';
+
+    created.emit({ ...tabs[1] });
+
+    await vi.waitFor(() => expect(tabs[1].groupId).toBe(10));
+  });
+
   it.each([
     { url: 'https://appstoreconnect.apple.com/apps/123' },
     { status: 'loading' },
@@ -94,7 +110,10 @@ describe('automatic grouping events', () => {
   });
 });
 
-async function startBackground(settings = {}) {
+async function startBackground(
+  settings = {},
+  localValues: Record<string, unknown> = {},
+) {
   const tabs = [
     { id: 1, groupId: 10, windowId: 7, url: 'https://developer.apple.com/account' },
     {
@@ -113,7 +132,7 @@ async function startBackground(settings = {}) {
   const alarm = createEvent();
   const focusChanged = createEvent();
   const idleStateChanged = createEvent();
-  const localStorage = new Map<string, unknown>();
+  const localStorage = new Map<string, unknown>(Object.entries(localValues));
   const group = vi.fn(async ({ groupId, tabIds }: { groupId: number; tabIds: number[] }) => {
     for (const tab of tabs) {
       if (tabIds.includes(tab.id)) tab.groupId = groupId;

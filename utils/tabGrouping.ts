@@ -899,6 +899,7 @@ export function buildAutoGroupPlan(
 
 export async function autoGroupTabIntoExistingGroup(
   tab: TabLike,
+  overrides: Pick<GroupingOptions, 'urlOverrides'> = {},
 ): Promise<AutoGroupPlan> {
   const settings = await getSettings();
 
@@ -918,7 +919,10 @@ export async function autoGroupTabIntoExistingGroup(
     };
   }
 
-  const options = getGroupingOptionsFromSettings(settings);
+  const options: GroupingOptions = {
+    ...getGroupingOptionsFromSettings(settings),
+    ...overrides,
+  };
   const tabsInWindow = await browser.tabs.query({ windowId: tab.windowId });
   const plan = buildAutoGroupPlan(tab, tabsInWindow, options);
 
@@ -1210,6 +1214,9 @@ function getEligibleTab(
 ):
   | { key: string; ok: true; tab: PlannedTab; title: string }
   | { ok: false; skipped: SkippedTab } {
+  const effectiveUrl =
+    tab.id != null ? options.urlOverrides?.[tab.id] ?? tab.url : tab.url;
+
   if (tab.id == null) {
     return {
       ok: false,
@@ -1249,7 +1256,7 @@ function getEligibleTab(
     };
   }
 
-  if (!tab.url) {
+  if (!effectiveUrl) {
     return {
       ok: false,
       skipped: {
@@ -1261,7 +1268,7 @@ function getEligibleTab(
   }
 
   const groupingKey = getGroupingKey(
-    tab.url,
+    effectiveUrl,
     options.groupingMode ?? 'rootDomain',
   );
 
@@ -1270,9 +1277,9 @@ function getEligibleTab(
       ok: false,
       skipped: {
         id: tab.id,
-        reason: tab.url.includes(':') ? 'internal-url' : 'invalid-url',
+        reason: effectiveUrl?.includes(':') ? 'internal-url' : 'invalid-url',
         title: tab.title,
-        url: tab.url,
+        url: effectiveUrl,
       },
     };
   }
@@ -1304,7 +1311,7 @@ function getEligibleTab(
     tab: {
       id: tab.id,
       title: tab.title,
-      url: tab.url,
+      url: effectiveUrl,
       windowId: tab.windowId,
     },
     title: ruleResult.title,
