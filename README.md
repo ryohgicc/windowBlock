@@ -5,6 +5,8 @@ TabCat 是一个隐私优先的 Chrome 标签页整理扩展。它可以把未�
 
 TabCat 基于 WXT、React 和 TypeScript 构建。当前版本专注本地整理、快速搜索和可配置规则，不包含远程 AI 调用，也不会主动把标签页标题、URL 或配置发送到外部服务。
 
+本项目 fork 自 [tabcat-extension](https://github.com/yunyu950908/tabcat-extension)，当前版本在其基础上继续开发，并整合了标签页分组、自动冻结、浏览时长统计和新手引导等功能。
+
 ## 核心功能
 
 - 一键分组：把未分组标签页按 root domain 或完整 hostname 聚合到 Chrome Tab Groups。
