@@ -54,6 +54,8 @@ TabCat 负责分组和冻结；纵向标签页导航是 Chrome 自带功能，�
 
 注意：Chrome 不能直接安装未上架商店的 `zip`；需要先解压，再通过 Load unpacked 加载解压后的目录。
 
+如果要发给投放同事使用，可以直接转发 [TabCat 同事使用指南](docs/同事使用指南.md)。
+
 ## 示例
 
 <img width="1706" height="999" alt="TabCat popup and tab grouping example" src="https://github.com/user-attachments/assets/aa0f82ba-249d-45a2-b66c-5d39a7db28a5" />
