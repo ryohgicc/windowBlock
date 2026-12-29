@@ -227,6 +227,14 @@ export type AutoGroupPlan =
       key: string;
       tabGroupId: number;
       tabId: number;
+      tabIds?: number[];
+      title: string;
+    }
+  | {
+      action: 'create';
+      key: string;
+      tabId: number;
+      tabIds: number[];
       title: string;
     }
   | {
@@ -341,9 +349,21 @@ function buildGroupingApplicationPlan(
   const candidates = new Map<string, CandidateGroup>();
   const existingGroups = new Map<string, ExistingGroupState>();
   let eligibleTabCount = 0;
+  const promotedTabIds = new Set<number>();
+
+  for (const tab of tabs) {
+    if (tab.groupTitle !== UNGROUPED_GROUP_TITLE || tab.id == null) continue;
+    const promotion = buildAutoGroupPlan(tab, tabs, options);
+    if (promotion.action !== 'skip') {
+      for (const tabId of promotion.tabIds ?? [promotion.tabId]) {
+        promotedTabIds.add(tabId);
+      }
+    }
+  }
 
   tabs.forEach((tab, originalIndex) => {
-    if (isGroupedTab(tab)) {
+    const promoted = tab.id != null && promotedTabIds.has(tab.id);
+    if (isGroupedTab(tab) && !promoted) {
       const isUngroupedGroup = tab.groupTitle === UNGROUPED_GROUP_TITLE;
       skipped.push({
         id: tab.id,
@@ -390,7 +410,7 @@ function buildGroupingApplicationPlan(
       return;
     }
 
-    const candidate = getEligibleTab(tab, options);
+    const candidate = getEligibleTab(tab, options, { allowGrouped: promoted });
 
     if (!candidate.ok) {
       skipped.push(candidate.skipped);
@@ -825,7 +845,9 @@ export function buildAutoGroupPlan(
   tabsInWindow: TabLike[],
   options: GroupingOptions = {},
 ): AutoGroupPlan {
-  const candidate = getEligibleTab(tab, options);
+  const candidate = getEligibleTab(tab, options, {
+    allowGrouped: tab.groupTitle === UNGROUPED_GROUP_TITLE,
+  });
 
   if (!candidate.ok) {
     return {
@@ -846,12 +868,11 @@ export function buildAutoGroupPlan(
   }
 
   const matchingGroupIds = new Set<number>();
+  const matchingTabIds = new Set<number>([candidate.tab.id]);
 
   for (const existingTab of tabsInWindow) {
     if (
       existingTab.id === candidate.tab.id ||
-      existingTab.groupId == null ||
-      existingTab.groupId === NO_GROUP_ID ||
       (existingTab.windowId != null && existingTab.windowId !== tab.windowId)
     ) {
       continue;
@@ -865,10 +886,26 @@ export function buildAutoGroupPlan(
       continue;
     }
 
-    matchingGroupIds.add(existingTab.groupId);
+    if (
+      !isGroupedTab(existingTab) ||
+      existingTab.groupTitle === UNGROUPED_GROUP_TITLE
+    ) {
+      matchingTabIds.add(existingCandidate.tab.id);
+    } else if (existingTab.groupId != null) {
+      matchingGroupIds.add(existingTab.groupId);
+    }
   }
 
   if (matchingGroupIds.size === 0) {
+    if (matchingTabIds.size >= Math.max(2, options.minGroupSize ?? DEFAULT_MIN_GROUP_SIZE)) {
+      return {
+        action: 'create',
+        key: candidate.key,
+        tabId: candidate.tab.id,
+        tabIds: [...matchingTabIds],
+        title: candidate.title,
+      };
+    }
     return {
       action: 'skip',
       key: candidate.key,
@@ -893,6 +930,7 @@ export function buildAutoGroupPlan(
     key: candidate.key,
     tabGroupId,
     tabId: candidate.tab.id,
+    ...(matchingTabIds.size > 1 && { tabIds: [...matchingTabIds] }),
     title: candidate.title,
   };
 }
@@ -923,14 +961,32 @@ export async function autoGroupTabIntoExistingGroup(
     ...getGroupingOptionsFromSettings(settings),
     ...overrides,
   };
-  const tabsInWindow = await browser.tabs.query({ windowId: tab.windowId });
-  const plan = buildAutoGroupPlan(tab, tabsInWindow, options);
+  const groupTitles = await getTabGroupTitles();
+  const tabsInWindow = (await browser.tabs.query({ windowId: tab.windowId }))
+    .map((windowTab) => ({
+      ...windowTab,
+      groupTitle: groupTitles.get(windowTab.groupId ?? NO_GROUP_ID),
+    }));
+  const plan = buildAutoGroupPlan(
+    { ...tab, groupTitle: groupTitles.get(tab.groupId ?? NO_GROUP_ID) },
+    tabsInWindow,
+    options,
+  );
 
   if (plan.action === 'group') {
     await (browser.tabs.group({
       groupId: plan.tabGroupId,
-      tabIds: [plan.tabId],
+      tabIds: toNonEmptyArray(plan.tabIds ?? [plan.tabId]),
     }) as Promise<number>);
+  } else if (plan.action === 'create') {
+    const groupId = await browser.tabs.group({
+      tabIds: toNonEmptyArray(plan.tabIds),
+    });
+    await browser.tabGroups.update(groupId, {
+      title: plan.title,
+      color: colorForGroupingKey(plan.key),
+      collapsed: settings.collapseNewGroups,
+    });
   }
 
   return plan;

@@ -287,6 +287,39 @@ describe('hostname grouping plan', () => {
 });
 
 describe('manual grouping application', () => {
+  it('promotes a frozen catch-all page into an existing website group', async () => {
+    const browserStub = stubBrowserForManualGrouping({
+      groupTitles: [tabGroup(10, { title: '未分组' }), tabGroup(20, { title: 'chathub.gg' })],
+      initialTabs: [
+        tab(1, 'chrome-extension://test/frozen.html', { groupId: 10 }),
+        tab(2, 'https://chathub.gg/translator', { groupId: 20 }),
+      ],
+    });
+
+    await groupCurrentWindowTabs({
+      arrangeTabsAfterGrouping: false,
+      urlOverrides: { 1: 'https://app.chathub.gg/' },
+    });
+    expect(browserStub.groupTabs).toHaveBeenCalledExactlyOnceWith({ groupId: 20, tabIds: [1] });
+  });
+
+  it('promotes matching ChatHub pages out of the catch-all group and preserves unrelated pages', async () => {
+    const browserStub = stubBrowserForManualGrouping({
+      groupTitles: [tabGroup(10, { title: '未分组' })],
+      initialTabs: [
+        tab(1, 'https://app.chathub.gg/', { groupId: 10 }),
+        tab(2, 'https://chathub.gg/translator', { groupId: 10 }),
+        tab(3, 'https://example.com/', { groupId: 10 }),
+      ],
+    });
+
+    const result = await groupCurrentWindowTabs({ arrangeTabsAfterGrouping: false });
+    expect(result.appliedGroups).toMatchObject([
+      { key: 'chathub.gg', tabIds: [1, 2], title: 'chathub.gg' },
+    ]);
+    expect(browserStub.groupTabs).toHaveBeenCalledExactlyOnceWith({ tabIds: [1, 2] });
+  });
+
   it('creates one ungrouped group per window for singleton hostnames', async () => {
     const browserStub = stubBrowserForManualGrouping({
       initialTabs: [
@@ -666,7 +699,7 @@ describe('auto group plan', () => {
     });
   });
 
-  it('skips when no existing group matches', () => {
+  it('creates a website group when enough matching pages are available', () => {
     expect(
       buildAutoGroupPlan(
         tab(3, 'https://github.com/new'),
@@ -676,11 +709,43 @@ describe('auto group plan', () => {
         ],
       ),
     ).toMatchObject({
-      action: 'skip',
+      action: 'create',
       key: 'github.com',
-      reason: 'no-matching-group',
+      tabIds: [3, 2],
       tabId: 3,
     });
+  });
+
+  it('promotes frozen ChatHub pages from the catch-all group by their original URLs', () => {
+    const frozen = tab(1, 'chrome-extension://test/frozen.html', { groupId: 10, groupTitle: '未分组' });
+    const incoming = tab(2, 'https://chathub.gg/translator', { groupId: 10, groupTitle: '未分组' });
+    expect(buildAutoGroupPlan(incoming, [frozen, incoming], {
+      urlOverrides: { 1: 'https://app.chathub.gg/' },
+    })).toMatchObject({ action: 'create', key: 'chathub.gg', tabIds: [2, 1] });
+  });
+
+  it('keeps a singleton in the catch-all group until the configured minimum is met', () => {
+    const incoming = tab(2, 'https://chathub.gg/', { groupId: 10, groupTitle: '未分组' });
+    expect(buildAutoGroupPlan(incoming, [
+      incoming, tab(1, 'https://app.chathub.gg/', { groupId: 10, groupTitle: '未分组' }),
+    ], { minGroupSize: 3 })).toMatchObject({ action: 'skip', reason: 'no-matching-group' });
+  });
+
+  it('moves catch-all pages to a website group without treating the catch-all as another website group', () => {
+    const incoming = tab(3, 'https://chathub.gg/', { groupId: 10, groupTitle: '未分组' });
+    expect(buildAutoGroupPlan(incoming, [
+      tab(1, 'https://app.chathub.gg/', { groupId: 20 }),
+      tab(2, 'https://chathub.gg/translator', { groupId: 10, groupTitle: '未分组' }),
+      incoming,
+    ])).toMatchObject({ action: 'group', tabGroupId: 20, tabIds: [3, 2] });
+  });
+
+  it('does not combine different hostnames or tabs in another window', () => {
+    const incoming = tab(2, 'https://chathub.gg/');
+    expect(buildAutoGroupPlan(incoming, [
+      tab(1, 'https://app.chathub.gg/', { groupId: 10, groupTitle: '未分组' }),
+      tab(3, 'https://chathub.gg/', { windowId: 2 }),
+    ], { groupingMode: 'hostname' })).toMatchObject({ action: 'skip', reason: 'no-matching-group' });
   });
 
   it('skips when multiple existing groups match', () => {

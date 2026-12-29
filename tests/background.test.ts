@@ -7,6 +7,23 @@ afterEach(() => {
 });
 
 describe('automatic grouping events', () => {
+  it('creates a ChatHub group from catch-all pages on navigation without regrouping twice', async () => {
+    const { tabs, updated, group, queryGroups } = await startBackground();
+    tabs[0].url = 'https://app.chathub.gg/';
+    tabs[1].url = 'https://chathub.gg/translator';
+    tabs[1].groupId = 10;
+    queryGroups.mockResolvedValue([
+      { id: 10, title: '未分组', windowId: 7, collapsed: false, color: 'grey' },
+    ]);
+
+    updated.emit(2, { status: 'loading' }, { ...tabs[1] });
+    updated.emit(2, { status: 'complete' }, { ...tabs[1] });
+
+    await vi.waitFor(() => expect(browser.tabGroups.update).toHaveBeenCalledWith(99, expect.objectContaining({ title: 'chathub.gg' })));
+    expect(group).toHaveBeenCalledExactlyOnceWith({ tabIds: [2, 1] });
+    expect(tabs.map((tab) => tab.groupId)).toEqual([99, 99]);
+  });
+
   it('joins the apple.com group when App Store Connect is still loading', async () => {
     const { tabs, updated } = await startBackground();
 
@@ -133,7 +150,10 @@ async function startBackground(
   const focusChanged = createEvent();
   const idleStateChanged = createEvent();
   const localStorage = new Map<string, unknown>(Object.entries(localValues));
-  const group = vi.fn(async ({ groupId, tabIds }: { groupId: number; tabIds: number[] }) => {
+  const queryGroups = vi.fn(async (): Promise<Array<{
+    id: number; title: string; windowId: number; collapsed: boolean; color: string;
+  }>> => []);
+  const group = vi.fn(async ({ groupId = 99, tabIds }: { groupId?: number; tabIds: number[] }) => {
     for (const tab of tabs) {
       if (tabIds.includes(tab.id)) tab.groupId = groupId;
     }
@@ -186,6 +206,10 @@ async function startBackground(
       },
     },
     windows: { onFocusChanged: focusChanged },
+    tabGroups: {
+      query: queryGroups,
+      update: vi.fn(async () => undefined),
+    },
     tabs: {
       discard: vi.fn(async () => undefined),
       get: vi.fn(async (id: number) => ({ ...tabs.find((tab) => tab.id === id)! })),
@@ -203,7 +227,7 @@ async function startBackground(
   const { default: initialize } = await import('../entrypoints/background');
   (initialize as unknown as () => void)();
 
-  return { created, group, tabs, updated };
+  return { created, group, queryGroups, tabs, updated };
 }
 
 function createEvent() {
